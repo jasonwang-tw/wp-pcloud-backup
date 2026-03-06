@@ -1,0 +1,6 @@
+node_modules/
+*.zip
+.wp-env.json
+package-lock.json
+package.json
+.DS_Store

@@ -1,0 +1,114 @@
+#pcloud-backup-log th,
+#pcloud-backup-log td {
+	vertical-align: middle;
+}
+
+#pcloud-notices {
+	margin-top: 10px;
+}
+
+.pcloud-restore-btn {
+	white-space: nowrap;
+}
+
+#pcloud-test-result,
+#pcloud-backup-result {
+	font-weight: 600;
+}
+
+/* Progress bar */
+#pcloud-progress-wrap {
+	display: none;
+	margin-top: 12px;
+}
+
+#pcloud-progress-bar-outer {
+	background: #ddd;
+	border-radius: 4px;
+	height: 18px;
+	width: 100%;
+	max-width: 480px;
+	overflow: hidden;
+}
+
+#pcloud-progress-bar-inner {
+	background: linear-gradient(90deg, #0073aa 0%, #00a0d2 100%);
+	height: 100%;
+	width: 0%;
+	border-radius: 4px;
+	transition: width 0.4s ease;
+	animation: pcloud-stripe 1.2s linear infinite;
+	background-size: 32px 32px;
+	background-image: linear-gradient(
+		135deg,
+		rgba(255,255,255,.2) 25%,
+		transparent 25%,
+		transparent 50%,
+		rgba(255,255,255,.2) 50%,
+		rgba(255,255,255,.2) 75%,
+		transparent 75%,
+		transparent
+	);
+}
+
+@keyframes pcloud-stripe {
+	from { background-position: 0 0; }
+	to   { background-position: 32px 0; }
+}
+
+#pcloud-progress-label {
+	font-size: 12px;
+	color: #555;
+	margin-top: 4px;
+}
+
+/* Restore progress bar — same visual style as backup bar */
+#pcloud-restore-progress-bar-outer {
+	background: #ddd;
+	border-radius: 4px;
+	height: 18px;
+	width: 100%;
+	max-width: 480px;
+	overflow: hidden;
+}
+
+#pcloud-restore-progress-bar-inner {
+	background: linear-gradient(90deg, #0073aa 0%, #00a0d2 100%);
+	height: 100%;
+	width: 0%;
+	border-radius: 4px;
+	transition: width 0.4s ease;
+	animation: pcloud-stripe 1.2s linear infinite;
+	background-size: 32px 32px;
+	background-image: linear-gradient(
+		135deg,
+		rgba(255,255,255,.2) 25%,
+		transparent 25%,
+		transparent 50%,
+		rgba(255,255,255,.2) 50%,
+		rgba(255,255,255,.2) 75%,
+		transparent 75%,
+		transparent
+	);
+}
+
+#pcloud-restore-progress-label {
+	font-size: 12px;
+	color: #555;
+	margin-top: 4px;
+}
+
+/* Error box */
+#pcloud-error-box {
+	display: none;
+	margin-top: 10px;
+	padding: 10px 14px;
+	background: #fef7f7;
+	border-left: 4px solid #dc3545;
+	border-radius: 2px;
+	color: #a00;
+	font-size: 13px;
+	max-width: 600px;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
