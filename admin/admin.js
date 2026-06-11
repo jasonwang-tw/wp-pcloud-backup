@@ -81,79 +81,116 @@
 	updateScheduleFields(); // init on load
 
 	// ----------------------------------------------------------------
-	// Remote Backups — scan pCloud remote folder
+	// Sync with pCloud — update Backup Log actions + show orphan files
 	// ----------------------------------------------------------------
-	function loadRemoteBackups() {
-		var $btn  = $( '#pcloud-scan-remote' );
-		var $stat = $( '#pcloud-scan-status' );
-		var $wrap = $( '#pcloud-remote-backups-wrap' );
+	function syncWithPCloud( isRefresh ) {
+		var $rows       = $( '#pcloud-backup-log tbody tr[data-fileid]' );
+		var $refreshBtn = $( '#pcloud-refresh-remote' );
+		var $status     = $( '#pcloud-refresh-status' );
+		var $orphanWrap = $( '#pcloud-orphan-backups-wrap' );
 
-		$btn.prop( 'disabled', true ).text( i18n.scanning );
-		$stat.css( 'color', '#555' ).text( '' );
-		$wrap.empty();
+		if ( isRefresh ) {
+			$refreshBtn.prop( 'disabled', true ).text( i18n.scanning );
+			$status.css( 'color', '#555' ).text( '' );
+			// Reset log rows to "Checking..." state
+			$rows.each( function () {
+				$( this ).find( '.pcloud-log-actions-loading' ).show();
+				$( this ).find( '.pcloud-log-actions-btns' ).hide();
+				$( this ).find( '.pcloud-log-actions-missing' ).hide();
+			} );
+			$orphanWrap.empty();
+		}
 
 		$.get( ajaxUrl, {
 			action: 'pcloud_scan_remote_backups',
 			nonce:  nonce
 		} ).done( function ( response ) {
-			if ( ! response.success ) {
-				$stat.css( 'color', 'red' ).text( '\u2717 ' + response.data.message );
-				return;
+			var remoteById = {};
+			if ( response.success && response.data && response.data.backups ) {
+				response.data.backups.forEach( function ( b ) {
+					if ( b.fileid ) { remoteById[ parseInt( b.fileid, 10 ) ] = b; }
+				} );
 			}
 
-			var data    = response.data;
-			var backups = data.backups;
-
-			if ( data.count === 0 ) {
-				$stat.css( 'color', '#555' ).text( i18n.no_remote_backups );
-				return;
-			}
-
-			$stat.css( 'color', '#555' ).text(
-				'\u2713 ' + data.count + ' ' + i18n.remote_backups_found + ' (' + data.folder + ')'
-			);
-
-			var $table = $( '<table class="widefat striped"></table>' );
-			var $thead = $( '<thead><tr></tr></thead>' );
-			$thead.find( 'tr' )
-				.append( $( '<th></th>' ).text( i18n.col_modified ) )
-				.append( $( '<th></th>' ).text( i18n.col_filename ) )
-				.append( $( '<th></th>' ).text( i18n.col_size ) )
-				.append( $( '<th></th>' ).text( i18n.col_actions ) );
-
-			var $tbody = $( '<tbody></tbody>' );
-			backups.forEach( function ( b ) {
-				var $restore = $( '<button type="button" class="button pcloud-restore-btn"></button>' )
-					.text( i18n.btn_restore )
-					.attr( 'data-fileid', b.fileid )
-					.attr( 'data-filename', b.filename );
-				var $del = $( '<button type="button" class="button pcloud-delete-btn"></button>' )
-					.text( i18n.btn_delete )
-					.css( { color: '#a00', 'border-color': '#a00', 'margin-left': '4px' } )
-					.attr( 'data-fileid', b.fileid )
-					.attr( 'data-filename', b.filename );
-				var $actions = $( '<td style="white-space:nowrap;"></td>' )
-					.append( $restore ).append( $del );
-
-				$( '<tr></tr>' )
-					.append( $( '<td></td>' ).text( b.modified ) )
-					.append( $( '<td></td>' ).text( b.filename ) )
-					.append( $( '<td></td>' ).text( b.size ) )
-					.append( $actions )
-					.appendTo( $tbody );
+			// Update Backup Log action buttons
+			var logFileIds = {};
+			$rows.each( function () {
+				var $row = $( this );
+				var fid  = parseInt( $row.data( 'fileid' ), 10 );
+				if ( fid ) { logFileIds[ fid ] = true; }
+				$row.find( '.pcloud-log-actions-loading' ).hide();
+				if ( remoteById[ fid ] ) {
+					$row.find( '.pcloud-log-actions-btns' ).show();
+				} else {
+					$row.find( '.pcloud-log-actions-missing' ).show();
+				}
 			} );
 
-			$table.append( $thead ).append( $tbody );
-			$wrap.append( $table );
+			// Show pCloud-only files (on pCloud but not in local log)
+			var orphans = [];
+			Object.keys( remoteById ).forEach( function ( fid ) {
+				if ( ! logFileIds[ parseInt( fid, 10 ) ] ) {
+					orphans.push( remoteById[ fid ] );
+				}
+			} );
 
+			if ( orphans.length ) {
+				var $section = $( '<div></div>' );
+				$section.append(
+					$( '<p style="font-weight:600;color:#555;margin-bottom:6px;"></p>' )
+						.text( i18n.orphan_title )
+				);
+				var $table = $( '<table class="widefat striped"></table>' );
+				var $thead = $( '<thead><tr></tr></thead>' );
+				$thead.find( 'tr' )
+					.append( $( '<th></th>' ).text( i18n.col_modified ) )
+					.append( $( '<th></th>' ).text( i18n.col_filename ) )
+					.append( $( '<th></th>' ).text( i18n.col_size ) )
+					.append( $( '<th></th>' ).text( i18n.col_actions ) );
+				var $tbody = $( '<tbody></tbody>' );
+				orphans.forEach( function ( b ) {
+					var $restore = $( '<button type="button" class="button pcloud-restore-btn"></button>' )
+						.text( i18n.btn_restore )
+						.attr( 'data-fileid', b.fileid )
+						.attr( 'data-filename', b.filename );
+					var $del = $( '<button type="button" class="button pcloud-delete-btn"></button>' )
+						.text( i18n.btn_delete )
+						.css( { color: '#a00', 'border-color': '#a00', 'margin-left': '4px' } )
+						.attr( 'data-fileid', b.fileid )
+						.attr( 'data-filename', b.filename );
+					$( '<tr></tr>' )
+						.append( $( '<td></td>' ).text( b.modified ) )
+						.append( $( '<td></td>' ).text( b.filename ) )
+						.append( $( '<td></td>' ).text( b.size ) )
+						.append( $( '<td style="white-space:nowrap;"></td>' ).append( $restore ).append( $del ) )
+						.appendTo( $tbody );
+				} );
+				$table.append( $thead ).append( $tbody );
+				$section.append( $table );
+				$orphanWrap.html( $section );
+			}
+
+			if ( isRefresh ) {
+				$status.css( 'color', 'green' ).text(
+					'\u2713 ' + Object.keys( remoteById ).length + ' ' + i18n.remote_backups_found
+				);
+			}
 		} ).fail( function () {
-			$stat.css( 'color', 'red' ).text( i18n.error );
+			$rows.each( function () {
+				$( this ).find( '.pcloud-log-actions-loading' ).hide();
+				$( this ).find( '.pcloud-log-actions-missing' ).show();
+			} );
+			if ( isRefresh ) {
+				$status.css( 'color', 'red' ).text( i18n.error );
+			}
 		} ).always( function () {
-			$btn.prop( 'disabled', false ).text( i18n.btn_scan );
+			if ( isRefresh ) {
+				$refreshBtn.prop( 'disabled', false ).text( i18n.btn_refresh_remote );
+			}
 		} );
 	}
 
-	$( '#pcloud-scan-remote' ).on( 'click', loadRemoteBackups );
+	$( '#pcloud-refresh-remote' ).on( 'click', function () { syncWithPCloud( true ); } );
 
 	// ----------------------------------------------------------------
 	// Test Connection
@@ -170,7 +207,7 @@
 		} ).done( function ( response ) {
 			if ( response.success ) {
 				$res.css( 'color', 'green' ).text( '\u2713 ' + response.data.message );
-				loadRemoteBackups(); // auto-scan after successful connection
+				syncWithPCloud( false ); // auto-sync log after successful connection
 			} else {
 				$res.css( 'color', 'red' ).text( '\u2717 ' + response.data.message );
 			}
@@ -178,6 +215,39 @@
 			$res.css( 'color', 'red' ).text( i18n.error );
 		} ).always( function () {
 			$btn.prop( 'disabled', false ).text( i18n.btn_test );
+		} );
+	} );
+
+	// ----------------------------------------------------------------
+	// Validate Access Token
+	// ----------------------------------------------------------------
+	$( '#pcloud-validate-token' ).on( 'click', function () {
+		var $btn  = $( this );
+		var $res  = $( '#pcloud-token-result' );
+		var token = $( '#pcloud_direct_token' ).val();
+		var orig  = $btn.text();
+
+		$btn.prop( 'disabled', true ).text( i18n.testing );
+		$res.text( '' );
+
+		$.post( ajaxUrl, {
+			action: 'pcloud_validate_token',
+			nonce:  nonce,
+			token:  token
+		} ).done( function ( response ) {
+			if ( response.success ) {
+				var msg = '✓ ' + response.data.message;
+				if ( response.data.usage ) {
+					msg += ' (' + response.data.usage + ')';
+				}
+				$res.css( 'color', 'green' ).text( msg );
+			} else {
+				$res.css( 'color', 'red' ).text( '✗ ' + response.data.message );
+			}
+		} ).fail( function () {
+			$res.css( 'color', 'red' ).text( i18n.error );
+		} ).always( function () {
+			$btn.prop( 'disabled', false ).text( orig );
 		} );
 	} );
 
@@ -518,5 +588,8 @@
 			$btn.prop( 'disabled', false ).text( i18n.btn_restore );
 		} );
 	} );
+
+	// Auto-sync on page load
+	syncWithPCloud( false );
 
 } )( jQuery );

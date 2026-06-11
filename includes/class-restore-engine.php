@@ -20,7 +20,7 @@ class PCloud_Restore_Engine {
 	 * @param string $filename  Original filename (for logging).
 	 * @return true|WP_Error
 	 */
-	public function run( $fileid, $filename ) {
+	public function run( $fileid, $filename, $options = array() ) {
 		$start                          = microtime( true );
 		$GLOBALS['pcloud_restore_start'] = $start;
 
@@ -89,6 +89,38 @@ class PCloud_Restore_Engine {
 				continue;
 			}
 
+			// Handle root/ prefix: map root/xxx -> ABSPATH/xxx
+			if ( strpos( $entry, 'root/' ) === 0 ) {
+				$rel = substr( $entry, strlen( 'root/' ) );
+
+				// Skip the root/ directory entry itself
+				if ( $rel === '' || substr( $rel, -1 ) === '/' ) {
+					continue;
+				}
+
+				// Skip dynamically-generated sitemap files
+				if ( preg_match( '/^sitemap.*\.(xml|xsl)$/i', $rel ) ) {
+					continue;
+				}
+
+				// wp-config.php: handle restore mode
+				if ( $rel === 'wp-config.php' ) {
+					$mode = isset( $options['restore_wp_config_mode'] ) ? $options['restore_wp_config_mode'] : 'none';
+					if ( $mode === 'none' ) {
+						continue;
+					}
+					$contents = $zip->getFromIndex( $i );
+					$this->restore_root_wpconfig( $contents, $mode );
+					continue;
+				}
+
+				$dest = rtrim( ABSPATH, '/' ) . '/' . $rel;
+				wp_mkdir_p( dirname( $dest ) );
+				$contents = $zip->getFromIndex( $i );
+				file_put_contents( $dest, $contents ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+				continue;
+			}
+
 			$dest = ABSPATH . $entry;
 			$dir  = dirname( $dest );
 
@@ -130,9 +162,29 @@ class PCloud_Restore_Engine {
 			if ( $backup_siteurl && $backup_siteurl !== $current_siteurl ) {
 				$this->set_step( sprintf( 'Replacing domain %s → %s…', $backup_siteurl, $current_siteurl ) );
 				$this->search_replace_url( $backup_siteurl, $current_siteurl );
+
+				// Also handle protocol variant (http ↔ https) so images uploaded
+				// before an SSL migration are not left with the old domain.
+				$backup_siteurl_alt = $this->toggle_protocol( $backup_siteurl );
+				if ( $backup_siteurl_alt && $backup_siteurl_alt !== $current_siteurl ) {
+					$this->search_replace_url( $backup_siteurl_alt, $current_siteurl );
+				}
+
+				// Safety-net: direct SQL REPLACE on post_content so image src attrs
+				// are guaranteed to be updated even if PHP chunked pass missed any.
+				$this->set_step( sprintf( 'Fixing image URLs in post content %s → %s…', $backup_siteurl, $current_siteurl ) );
+				$this->fix_post_content_urls( $backup_siteurl, $current_siteurl );
+				if ( $backup_siteurl_alt && $backup_siteurl_alt !== $current_siteurl ) {
+					$this->fix_post_content_urls( $backup_siteurl_alt, $current_siteurl );
+				}
 			}
 			if ( $backup_home && $backup_home !== $current_home && $backup_home !== $backup_siteurl ) {
 				$this->search_replace_url( $backup_home, $current_home );
+				$backup_home_alt = $this->toggle_protocol( $backup_home );
+				if ( $backup_home_alt && $backup_home_alt !== $current_home ) {
+					$this->search_replace_url( $backup_home_alt, $current_home );
+				}
+				$this->fix_post_content_urls( $backup_home, $current_home );
 			}
 
 			// Force-write the current domain to options (safety net).
@@ -178,6 +230,54 @@ class PCloud_Restore_Engine {
 	// ------------------------------------------------------------------
 	// Private helpers
 	// ------------------------------------------------------------------
+
+
+	/**
+	 * Write wp-config.php from backup contents.
+	 *
+	 * Modes:
+	 *   'keep_db'  — restore backup content but overwrite DB_* constants and
+	 *                $table_prefix with current runtime values (safe for same env).
+	 *   'full'     — write backup content as-is (for full migration).
+	 *
+	 * @param string $contents  Raw file contents from the ZIP.
+	 * @param string $mode      'keep_db' | 'full'
+	 */
+	private function restore_root_wpconfig( $contents, $mode ) {
+		if ( $mode === 'keep_db' ) {
+			global $wpdb;
+
+			// Replace DB_* define() lines with current runtime values.
+			$db_map = array(
+				'DB_HOST'     => DB_HOST,
+				'DB_NAME'     => DB_NAME,
+				'DB_USER'     => DB_USER,
+				'DB_PASSWORD' => DB_PASSWORD,
+				'DB_CHARSET'  => DB_CHARSET,
+			);
+
+			foreach ( $db_map as $constant => $value ) {
+				$escaped = addslashes( $value );
+				$contents = preg_replace(
+					'/define\s*\(\s*[\'"]{1}' . preg_quote( $constant, '/' ) . '[\'"]{1}\s*,\s*[\'"][^\'"]*[\'"]\s*\)/',
+					"define( '" . $constant . "', '" . $escaped . "' )",
+					$contents
+				);
+			}
+
+			// Replace $table_prefix
+			$prefix   = addslashes( $wpdb->base_prefix );
+			$contents = preg_replace(
+				'/\$table_prefix\s*=\s*[\'"][^\'"]*[\'"]/',
+				"\$table_prefix = '" . $prefix . "'",
+				$contents
+			);
+		}
+
+		$dest = rtrim( ABSPATH, '/' ) . '/wp-config.php';
+		file_put_contents( $dest, $contents ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		error_log( '[pCloud Restore] wp-config.php restored (mode: ' . $mode . ')' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions
+	}
 
 	private function import_database( $sql_file ) {
 		if ( $this->exec_available() ) {
@@ -260,6 +360,58 @@ class PCloud_Restore_Engine {
 		return $wpdb->get_var( // phpcs:ignore WordPress.DB
 			$wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $name )
 		);
+	}
+
+	/**
+	 * Toggle the protocol of a URL between http:// and https://.
+	 * Returns the toggled URL, or null if the URL uses neither protocol.
+	 */
+	private function toggle_protocol( $url ) {
+		if ( strpos( $url, 'https://' ) === 0 ) {
+			return 'http://' . substr( $url, 8 );
+		}
+		if ( strpos( $url, 'http://' ) === 0 ) {
+			return 'https://' . substr( $url, 7 );
+		}
+		return null;
+	}
+
+	/**
+	 * Directly update wp_posts.post_content and wp_posts.guid using MySQL's
+	 * REPLACE() function.  This is a safety net for image src attributes that
+	 * the PHP-chunked search_replace_url may have missed (e.g. very large rows,
+	 * protocol mismatches, or memory pressure).  post_content is never serialised
+	 * so a plain SQL REPLACE is safe and efficient.
+	 *
+	 * @param string $old  Old domain/URL to find.
+	 * @param string $new  New domain/URL to use.
+	 */
+	private function fix_post_content_urls( $old, $new ) {
+		global $wpdb;
+
+		$like = '%' . $wpdb->esc_like( $old ) . '%';
+
+		// post_content: inline <img src>, Gutenberg block markup, classic editor HTML
+		$wpdb->query( // phpcs:ignore WordPress.DB
+			$wpdb->prepare(
+				"UPDATE {$wpdb->posts} SET post_content = REPLACE(post_content, %s, %s) WHERE post_content LIKE %s",
+				$old,
+				$new,
+				$like
+			)
+		);
+
+		// guid: stores the canonical attachment URL; used by some themes/plugins
+		$wpdb->query( // phpcs:ignore WordPress.DB
+			$wpdb->prepare(
+				"UPDATE {$wpdb->posts} SET guid = REPLACE(guid, %s, %s) WHERE guid LIKE %s",
+				$old,
+				$new,
+				$like
+			)
+		);
+
+		error_log( '[pCloud Restore] fix_post_content_urls: ' . $old . ' → ' . $new ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions
 	}
 
 	/**

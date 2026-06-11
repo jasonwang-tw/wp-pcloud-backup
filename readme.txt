@@ -6,7 +6,7 @@ Tags:              backup, pcloud, database, files, cloud storage, scheduled bac
 Requires at least: 5.8
 Tested up to:      6.7
 Requires PHP:      7.4
-Stable tag:        1.4.0
+Stable tag:        1.6.2
 License:           GPL-2.0-or-later
 License URI:       https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -70,6 +70,27 @@ Yes. The plugin uses PHP's `CURLFile` for streaming uploads, so large archives a
 2. Backup log — lists recent backups with filename, size, status, duration, and restore button.
 
 == Changelog ==
+
+= 1.6.2 =
+* Fixed: the real cause of stalled scheduled backups — pCloud blocks automatic username/password logins from a server IP by demanding an email verification "code" even when Two-Factor Authentication is OFF. Once the cached token expired, re-login was blocked and backups silently failed. The plugin now detects the "Please provide 'code'" response and directs the user to the Access Token flow.
+* Added: "Access Token" section in settings (marked Recommended) with built-in step-by-step instructions for obtaining a long-lived token from the browser, an authorization status indicator, and a "Validate Token" button that confirms the token against pCloud /userinfo and shows the signed-in account and storage usage.
+* Added: `ensure_auth()` now prefers a saved Access Token (which never auto-expires) over the cached password token; cache lifetime for the password flow extended from 7 to 30 days.
+* Fixed: Backup Log action column now appears when a manual Access Token is set (previously it only checked the cached token and ignored direct tokens).
+* Added: `PCloud_API::validate_token()` to verify any token without running a full backup.
+
+= 1.6.1 =
+* Fixed: image URLs in post content are now reliably replaced after restore — added direct SQL REPLACE on wp_posts.post_content and guid as a safety net in addition to the existing PHP chunked pass.
+* Fixed: images uploaded before an HTTP→HTTPS migration (or vice versa) are now also replaced — restore now checks both the http:// and https:// variants of the backup domain.
+
+= 1.6.0 =
+* Improved: Merged "Remote Backups (pCloud)" section into "Backup Log" — removed the redundant standalone section to reduce UI clutter.
+* Added: "Refresh from pCloud" button in the Backup Log header to manually re-sync action buttons with current pCloud state.
+* Added: "Also found on pCloud (not in local log)" sub-section appears automatically below the log when orphan files exist on pCloud (e.g. manually uploaded archives).
+* Fixed: Backup Log action column now resolves "Checking..." state on page load without requiring any manual button click.
+* Fixed: After "Test Connection" succeeds, pCloud sync now updates the Backup Log actions instead of the removed remote scan panel.
+
+= 1.5.3 =
+* Fixed: admin.js JavaScript syntax error (missing console.log opening) that prevented all button event bindings from executing.
 
 = 1.4.0 =
 * Fixed: after database restore, all occurrences of the backup's original domain are now replaced with the current site's domain across every table and column — including PHP-serialized data (widgets, postmeta, options), post content, GUIDs, and any other text fields. Previously only siteurl/home were updated, leaving other pages pointing to the old domain.

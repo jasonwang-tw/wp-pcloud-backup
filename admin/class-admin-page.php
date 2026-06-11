@@ -11,6 +11,7 @@ class PCloud_Admin_Page {
 		add_action( 'admin_menu', array( $this, 'add_menu' ) );
 		add_action( 'admin_init', array( $this, 'register_settings' ) );
 		add_action( 'wp_ajax_pcloud_test_connection', array( $this, 'ajax_test_connection' ) );
+		add_action( 'wp_ajax_pcloud_validate_token', array( $this, 'ajax_validate_token' ) );
 		add_action( 'wp_ajax_pcloud_manual_backup', array( $this, 'ajax_manual_backup' ) );
 		add_action( 'wp_ajax_pcloud_backup_status', array( $this, 'ajax_backup_status' ) );
 		add_action( 'wp_ajax_pcloud_restore_backup', array( $this, 'ajax_restore_backup' ) );
@@ -68,6 +69,20 @@ class PCloud_Admin_Page {
 					'progress_error' => __( 'Backup failed.', 'wp-pcloud-backup' ),
 					'confirm_delete' => __( 'This will permanently delete the backup from pCloud. Continue?', 'wp-pcloud-backup' ),
 					'confirm_cancel' => __( 'Cancel the running backup and clear temp files?', 'wp-pcloud-backup' ),
+					'confirm_restore_wpconfig'      => __( 'Also restore wp-config.php?
+
+This file contains database credentials and secret keys.
+
+OK = yes, restore wp-config.php
+Cancel = skip (safe default)', 'wp-pcloud-backup' ),
+					'confirm_restore_wpconfig_mode' => __( 'Choose restore mode for wp-config.php:
+
+OK  →  Keep current DB credentials
+       (safe — same environment, only restores secret keys & custom settings)
+
+Cancel  →  Full restore
+           (use backup DB credentials — for server migration only)
+           ⚠️ Site will break if DB settings differ from current environment', 'wp-pcloud-backup' ),
 					'deleting'       => __( 'Deleting…', 'wp-pcloud-backup' ),
 					'btn_delete'     => __( 'Delete', 'wp-pcloud-backup' ),
 					'btn_show_log'         => __( 'Show Log', 'wp-pcloud-backup' ),
@@ -83,6 +98,8 @@ class PCloud_Admin_Page {
 					'col_filename'         => __( 'Filename', 'wp-pcloud-backup' ),
 					'col_size'             => __( 'Size', 'wp-pcloud-backup' ),
 					'col_actions'          => __( 'Actions', 'wp-pcloud-backup' ),
+					'btn_refresh_remote'   => __( 'Refresh from pCloud', 'wp-pcloud-backup' ),
+					'orphan_title'         => __( 'Also found on pCloud (not in local log):', 'wp-pcloud-backup' ),
 				),
 			)
 		);
@@ -217,6 +234,7 @@ class PCloud_Admin_Page {
 		$clean['include_db']     = ! empty( $input['include_db'] );
 		$clean['remote_folder']  = '/' . ltrim( sanitize_text_field( $input['remote_folder'] ?? 'WordPress-Backups' ), '/' );
 		$clean['retention_days']  = max( 1, (int) ( $input['retention_days'] ?? 30 ) );
+		$clean['direct_token']   = sanitize_text_field( $input['direct_token'] ?? '' );
 
 		// Time fields
 		$clean['backup_hour']     = max( 0, min( 23, (int) ( $input['backup_hour']   ?? 2 ) ) );
@@ -335,6 +353,49 @@ class PCloud_Admin_Page {
 		}
 
 		wp_send_json_success( array( 'message' => __( 'Connection successful!', 'wp-pcloud-backup' ) ) );
+	}
+
+	/**
+	 * Validate the Access Token (posted, or the saved/cached one) against
+	 * pCloud /userinfo and return the account email + storage usage.
+	 */
+	public function ajax_validate_token() {
+		check_ajax_referer( 'pcloud_backup_nonce', 'nonce' );
+
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-pcloud-backup' ) ) );
+		}
+
+		// Validate the token currently in the field (may be unsaved); fall back
+		// to the saved/cached token when the field is left blank.
+		$token = isset( $_POST['token'] ) ? sanitize_text_field( wp_unslash( $_POST['token'] ) ) : '';
+		$api   = new PCloud_API();
+		$info  = $api->validate_token( $token );
+
+		if ( is_wp_error( $info ) ) {
+			wp_send_json_error( array( 'message' => $info->get_error_message() ) );
+		}
+
+		$usage = '';
+		if ( ! empty( $info['quota'] ) ) {
+			$usage = sprintf(
+				/* translators: 1: used storage, 2: total storage */
+				__( '%1$s of %2$s used', 'wp-pcloud-backup' ),
+				size_format( $info['used'] ),
+				size_format( $info['quota'] )
+			);
+		}
+
+		wp_send_json_success(
+			array(
+				'message' => sprintf(
+					/* translators: %s = pCloud account email */
+					__( 'Token valid — signed in as %s', 'wp-pcloud-backup' ),
+					$info['email']
+				),
+				'usage'   => $usage,
+			)
+		);
 	}
 
 	public function ajax_manual_backup() {
@@ -490,8 +551,20 @@ class PCloud_Admin_Page {
 		ignore_user_abort( true );
 		set_time_limit( 600 );
 
+		$allowed_modes = array( 'none', 'keep_db', 'full' );
+		$wp_config_mode = isset( $_POST['restore_wp_config_mode'] )
+			? sanitize_text_field( wp_unslash( $_POST['restore_wp_config_mode'] ) )
+			: 'none';
+		if ( ! in_array( $wp_config_mode, $allowed_modes, true ) ) {
+			$wp_config_mode = 'none';
+		}
+
+		$options = array(
+			'restore_wp_config_mode' => $wp_config_mode,
+		);
+
 		$engine = new PCloud_Restore_Engine();
-		$result = $engine->run( $fileid, $filename );
+		$result = $engine->run( $fileid, $filename, $options );
 
 		if ( is_wp_error( $result ) ) {
 			update_option( 'pcloud_restore_last_result', array(

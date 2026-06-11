@@ -3,9 +3,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-$settings  = get_option( 'pcloud_backup_settings', array() );
-$log       = get_option( 'pcloud_backup_log', array() );
-$has_token = ( get_option( 'pcloud_auth_token', '' ) !== '' && time() < (int) get_option( 'pcloud_token_expires', 0 ) );
+$settings     = get_option( 'pcloud_backup_settings', array() );
+$log          = get_option( 'pcloud_backup_log', array() );
+$direct_token = isset( $settings['direct_token'] ) ? trim( $settings['direct_token'] ) : '';
+$cached_valid = ( get_option( 'pcloud_auth_token', '' ) !== '' && time() < (int) get_option( 'pcloud_token_expires', 0 ) );
+// A token is available if a manual Access Token is set, or a cached token is still valid.
+$has_token    = ( '' !== $direct_token ) || $cached_valid;
 ?>
 <div class="wrap">
 	<h1><?php esc_html_e( 'pCloud Backup', 'wp-pcloud-backup' ); ?></h1>
@@ -62,6 +65,55 @@ $has_token = ( get_option( 'pcloud_auth_token', '' ) !== '' && time() < (int) ge
 						<?php esc_html_e( 'Test Connection', 'wp-pcloud-backup' ); ?>
 					</button>
 					<span id="pcloud-test-result" style="margin-left:8px;"></span>
+				</td>
+			</tr>
+			<tr>
+				<th scope="row">
+					<label for="pcloud_direct_token"><?php esc_html_e( 'Access Token', 'wp-pcloud-backup' ); ?></label>
+					<span style="display:block;font-weight:600;color:#2271b1;font-size:11px;margin-top:2px;"><?php esc_html_e( '★ Recommended', 'wp-pcloud-backup' ); ?></span>
+				</th>
+				<td>
+					<input type="password" id="pcloud_direct_token"
+						name="pcloud_backup_settings[direct_token]"
+						value="<?php echo esc_attr( $direct_token ); ?>"
+						class="regular-text"
+						placeholder="<?php esc_attr_e( 'Paste your pCloud auth token here', 'wp-pcloud-backup' ); ?>">
+					<button type="button" id="pcloud-validate-token" class="button" style="margin-left:6px;">
+						<?php esc_html_e( 'Validate Token', 'wp-pcloud-backup' ); ?>
+					</button>
+					<span id="pcloud-token-result" style="margin-left:8px;"></span>
+
+					<?php if ( '' !== $direct_token ) : ?>
+						<p class="description" style="color:#1a7f37;font-weight:600;margin-top:8px;">
+							<span class="dashicons dashicons-yes-alt" style="vertical-align:middle;"></span>
+							<?php esc_html_e( 'An Access Token is saved and will be used for all backups. Click "Validate Token" to confirm it still works.', 'wp-pcloud-backup' ); ?>
+						</p>
+					<?php else : ?>
+						<p class="description" style="color:#b32d2e;font-weight:600;margin-top:8px;">
+							<span class="dashicons dashicons-warning" style="vertical-align:middle;"></span>
+							<?php esc_html_e( 'No Access Token saved. Automatic password login is blocked by pCloud on most servers, so paste a token below.', 'wp-pcloud-backup' ); ?>
+						</p>
+					<?php endif; ?>
+
+					<div style="background:#f6f7f7;border:1px solid #dcdcde;border-radius:4px;padding:10px 14px;margin-top:8px;max-width:640px;">
+						<strong><?php esc_html_e( 'How to get your token (about 30 seconds):', 'wp-pcloud-backup' ); ?></strong>
+						<ol style="margin:8px 0 4px 18px;">
+							<li><?php
+								printf(
+									/* translators: %s = pCloud web URL */
+									wp_kses( __( 'Log in to pCloud in your browser at <a href="%s" target="_blank" rel="noopener">my.pcloud.com</a>.', 'wp-pcloud-backup' ), array( 'a' => array( 'href' => array(), 'target' => array(), 'rel' => array() ) ) ),
+									'https://my.pcloud.com'
+								);
+							?></li>
+							<li><?php echo wp_kses( __( 'Press <strong>F12</strong> to open Developer Tools, then open the <strong>Network</strong> tab.', 'wp-pcloud-backup' ), array( 'strong' => array() ) ); ?></li>
+							<li><?php echo wp_kses( __( 'Click any folder in pCloud so it makes an API request to <code>eapi.pcloud.com</code> (or <code>api.pcloud.com</code>).', 'wp-pcloud-backup' ), array( 'strong' => array(), 'code' => array() ) ); ?></li>
+							<li><?php echo wp_kses( __( 'Click that request and copy the long value of the <code>auth=</code> parameter from its URL.', 'wp-pcloud-backup' ), array( 'code' => array() ) ); ?></li>
+							<li><?php echo wp_kses( __( 'Paste it above, click <strong>Validate Token</strong>, then <strong>Save Settings</strong>.', 'wp-pcloud-backup' ), array( 'strong' => array() ) ); ?></li>
+						</ol>
+						<p class="description" style="margin:4px 0 0;">
+							<?php esc_html_e( 'This token matches your trusted browser device and is valid for about one year. Leave the Password field blank when using a token.', 'wp-pcloud-backup' ); ?>
+						</p>
+					</div>
 				</td>
 			</tr>
 		</table>
@@ -240,21 +292,27 @@ $has_token = ( get_option( 'pcloud_auth_token', '' ) !== '' && time() < (int) ge
 		</p>
 	</div>
 
-	<!-- Remote Backups (pCloud) -->
+	<!-- Backup Log -->
 	<hr>
-	<h2><?php esc_html_e( 'Remote Backups (pCloud)', 'wp-pcloud-backup' ); ?></h2>
-	<p><?php esc_html_e( 'Scan your configured remote folder on pCloud for existing backup files.', 'wp-pcloud-backup' ); ?></p>
-	<p>
-		<button type="button" id="pcloud-scan-remote" class="button">
-			<?php esc_html_e( 'Scan Remote Backups', 'wp-pcloud-backup' ); ?>
+	<h2 style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+		<?php esc_html_e( 'Backup Log', 'wp-pcloud-backup' ); ?>
+		<?php if ( $has_token ) : ?>
+		<button type="button" id="pcloud-refresh-remote" class="button" style="font-size:13px;font-weight:normal;">
+			<?php esc_html_e( 'Refresh from pCloud', 'wp-pcloud-backup' ); ?>
 		</button>
-		<span id="pcloud-scan-status" style="margin-left:8px;color:#555;"></span>
-	</p>
-	<div id="pcloud-remote-backups-wrap" style="margin-top:8px;"></div>
+		<span id="pcloud-refresh-status" style="font-size:13px;color:#555;font-weight:normal;"></span>
+		<?php endif; ?>
+	</h2>
 
-	<!-- Local Backup Log -->
-	<hr>
-	<h2><?php esc_html_e( 'Backup Log', 'wp-pcloud-backup' ); ?></h2>
+	<?php
+	$per_page    = 10;
+	$log_all     = $log;
+	$total       = count( $log_all );
+	$total_pages = max( 1, (int) ceil( $total / $per_page ) );
+	$paged       = max( 1, min( $total_pages, (int) ( isset( $_GET['paged'] ) ? $_GET['paged'] : 1 ) ) );
+	$offset      = ( $paged - 1 ) * $per_page;
+	$log_page    = array_slice( $log_all, $offset, $per_page );
+	?>
 
 	<?php if ( empty( $log ) ) : ?>
 		<p><?php esc_html_e( 'No backups have been made yet.', 'wp-pcloud-backup' ); ?></p>
@@ -273,10 +331,10 @@ $has_token = ( get_option( 'pcloud_auth_token', '' ) !== '' && time() < (int) ge
 				</tr>
 			</thead>
 			<tbody>
-				<?php foreach ( $log as $entry ) : ?>
-				<tr>
-					<td><?php echo esc_html( $entry['time'] ?? '—' ); ?></td>
-					<td><?php echo esc_html( $entry['filename'] ?? '—' ); ?></td>
+				<?php foreach ( $log_page as $entry ) : ?>
+				<tr data-fileid="<?php echo esc_attr( $entry['fileid'] ?? '' ); ?>">
+					<td><?php echo esc_html( $entry['time'] ?? '&#x2014;' ); ?></td>
+					<td><?php echo esc_html( $entry['filename'] ?? '&#x2014;' ); ?></td>
 					<td><?php echo esc_html( size_format( $entry['size'] ?? 0 ) ); ?></td>
 					<td>
 						<?php if ( ! empty( $entry['restored'] ) ) : ?>
@@ -291,17 +349,21 @@ $has_token = ( get_option( 'pcloud_auth_token', '' ) !== '' && time() < (int) ge
 					<?php if ( $has_token ) : ?>
 					<td style="white-space:nowrap;">
 						<?php if ( ! empty( $entry['fileid'] ) ) : ?>
-							<button type="button" class="button pcloud-restore-btn"
-								data-fileid="<?php echo esc_attr( $entry['fileid'] ); ?>"
-								data-filename="<?php echo esc_attr( $entry['filename'] ?? '' ); ?>">
-								<?php esc_html_e( 'Restore', 'wp-pcloud-backup' ); ?>
-							</button>
-							<button type="button" class="button pcloud-delete-btn"
-								style="color:#a00;border-color:#a00;margin-left:4px;"
-								data-fileid="<?php echo esc_attr( $entry['fileid'] ); ?>"
-								data-filename="<?php echo esc_attr( $entry['filename'] ?? '' ); ?>">
-								<?php esc_html_e( 'Delete', 'wp-pcloud-backup' ); ?>
-							</button>
+							<span class="pcloud-log-actions-loading" style="color:#888;font-size:12px;"><?php esc_html_e( 'Checking...', 'wp-pcloud-backup' ); ?></span>
+							<span class="pcloud-log-actions-btns" style="display:none;">
+								<button type="button" class="button pcloud-restore-btn"
+									data-fileid="<?php echo esc_attr( $entry['fileid'] ); ?>"
+									data-filename="<?php echo esc_attr( $entry['filename'] ?? '' ); ?>">
+									<?php esc_html_e( 'Restore', 'wp-pcloud-backup' ); ?>
+								</button>
+								<button type="button" class="button pcloud-delete-btn"
+									style="color:#a00;border-color:#a00;margin-left:4px;"
+									data-fileid="<?php echo esc_attr( $entry['fileid'] ); ?>"
+									data-filename="<?php echo esc_attr( $entry['filename'] ?? '' ); ?>">
+									<?php esc_html_e( 'Delete', 'wp-pcloud-backup' ); ?>
+								</button>
+							</span>
+							<span class="pcloud-log-actions-missing" style="display:none;color:#aaa;font-size:12px;">&#x2014;</span>
 						<?php endif; ?>
 					</td>
 					<?php endif; ?>
@@ -309,5 +371,32 @@ $has_token = ( get_option( 'pcloud_auth_token', '' ) !== '' && time() < (int) ge
 				<?php endforeach; ?>
 			</tbody>
 		</table>
+
+		<?php if ( $total_pages > 1 ) :
+			$base_url = admin_url( 'admin.php?page=pcloud-backup' );
+		?>
+		<div class="tablenav bottom" style="margin-top:8px;">
+			<div class="tablenav-pages">
+				<span class="displaying-num">
+					<?php echo esc_html( sprintf( _n( '%s item', '%s items', $total, 'wp-pcloud-backup' ), number_format_i18n( $total ) ) ); ?>
+				</span>
+				<span class="pagination-links">
+					<?php if ( $paged > 1 ) : ?>
+						<a class="button" href="<?php echo esc_url( add_query_arg( 'paged', $paged - 1, $base_url ) ); ?>">&lsaquo;</a>
+					<?php endif; ?>
+					<span class="paging-input" style="margin:0 6px;">
+						<?php echo esc_html( sprintf( '%1$s / %2$s', $paged, $total_pages ) ); ?>
+					</span>
+					<?php if ( $paged < $total_pages ) : ?>
+						<a class="button" href="<?php echo esc_url( add_query_arg( 'paged', $paged + 1, $base_url ) ); ?>">&rsaquo;</a>
+					<?php endif; ?>
+				</span>
+			</div>
+		</div>
+		<?php endif; ?>
 	<?php endif; ?>
+
+	<!-- pCloud-only backups (files on pCloud not in local log) -->
+	<div id="pcloud-orphan-backups-wrap" style="margin-top:16px;"></div>
+
 </div><!-- .wrap -->

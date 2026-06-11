@@ -3,7 +3,7 @@
  * Plugin Name: WP pCloud Backup
  * Plugin URI:  https://jasonwang.tw
  * Description: Automatically backup WordPress files and database to pCloud storage.
- * Version:     1.4.0
+ * Version:     1.6.2
  * Author:      Jason
  * Author URI:  https://jasonwang.tw
  * License:     GPL-2.0-or-later
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'PCLOUD_BACKUP_VERSION', '1.4.0' );
+define( 'PCLOUD_BACKUP_VERSION', '1.6.2' );
 define( 'PCLOUD_BACKUP_FILE', __FILE__ );
 define( 'PCLOUD_BACKUP_DIR', plugin_dir_path( __FILE__ ) );
 

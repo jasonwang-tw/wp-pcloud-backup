@@ -49,13 +49,26 @@ class PCloud_API {
 
 		$body = json_decode( wp_remote_retrieve_body( $response ), true );
 
+		// pCloud blocks password logins from an unrecognised server/IP by demanding
+		// an extra verification "code" (sent to email) — even when 2FA is disabled.
+		// Known cases: result 2318 (2FA) and the generic "Please provide 'code'." error.
+		$result_code   = isset( $body['result'] ) ? (int) $body['result'] : 0;
+		$err_text      = isset( $body['error'] ) ? (string) $body['error'] : '';
+		$mentions_code = ( stripos( $err_text, "provide 'code'" ) !== false ) || ( stripos( $err_text, 'code' ) !== false );
+		if ( empty( $body['auth'] ) && ( 2318 === $result_code || $mentions_code ) ) {
+			return new WP_Error(
+				'verification_required',
+				__( 'pCloud is blocking automatic password login from this server and requires a verification code. Paste a pCloud Access Token in the "Access Token" field below instead — see the instructions there.', 'wp-pcloud-backup' )
+			);
+		}
+
 		if ( empty( $body['auth'] ) ) {
-			$msg = isset( $body['error'] ) ? $body['error'] : __( 'Unknown pCloud API error.', 'wp-pcloud-backup' );
+			$msg = '' !== $err_text ? $err_text : __( 'Unknown pCloud API error.', 'wp-pcloud-backup' );
 			return new WP_Error( 'auth_failed', $msg );
 		}
 
 		$token   = $body['auth'];
-		$expires = time() + ( 3600 * 24 * 7 ); // cache 7 days
+		$expires = time() + ( 3600 * 24 * 30 ); // cache 30 days
 
 		update_option( 'pcloud_auth_token', $token );
 		update_option( 'pcloud_token_expires', $expires );
@@ -66,6 +79,7 @@ class PCloud_API {
 
 	/**
 	 * Return a valid token, refreshing if necessary.
+	 * Priority: direct_token setting > cached token > username/password auth.
 	 *
 	 * @return string|WP_Error
 	 */
@@ -74,6 +88,15 @@ class PCloud_API {
 			return $this->token;
 		}
 
+		// 1. Direct token takes highest priority — never expires automatically.
+		$settings     = get_option( 'pcloud_backup_settings', array() );
+		$direct_token = isset( $settings['direct_token'] ) ? trim( $settings['direct_token'] ) : '';
+		if ( $direct_token !== '' ) {
+			$this->token = $direct_token;
+			return $this->token;
+		}
+
+		// 2. Cached token from username/password flow.
 		$cached  = get_option( 'pcloud_auth_token', '' );
 		$expires = (int) get_option( 'pcloud_token_expires', 0 );
 
@@ -82,7 +105,50 @@ class PCloud_API {
 			return $this->token;
 		}
 
+		// 3. Re-authenticate with username/password.
 		return $this->get_token();
+	}
+
+	/**
+	 * Validate a pCloud auth token by calling /userinfo.
+	 *
+	 * @param string $token Optional. Token to validate. Defaults to the
+	 *                      currently configured token (direct token / cache).
+	 * @return array|WP_Error  Array with email + used/quota on success.
+	 */
+	public function validate_token( $token = '' ) {
+		if ( '' === $token ) {
+			$token = $this->ensure_auth();
+			if ( is_wp_error( $token ) ) {
+				return $token;
+			}
+		}
+
+		if ( empty( $token ) ) {
+			return new WP_Error( 'no_token', __( 'No token provided.', 'wp-pcloud-backup' ) );
+		}
+
+		$response = wp_remote_get(
+			add_query_arg( array( 'auth' => $token ), $this->base_url . '/userinfo' ),
+			array( 'timeout' => 30 )
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+
+		if ( ! isset( $body['result'] ) || (int) $body['result'] !== 0 ) {
+			$msg = isset( $body['error'] ) ? $body['error'] : __( 'Token is invalid or expired.', 'wp-pcloud-backup' );
+			return new WP_Error( 'invalid_token', $msg );
+		}
+
+		return array(
+			'email' => isset( $body['email'] ) ? $body['email'] : '',
+			'used'  => isset( $body['usedquota'] ) ? (int) $body['usedquota'] : 0,
+			'quota' => isset( $body['quota'] ) ? (int) $body['quota'] : 0,
+		);
 	}
 
 	/**

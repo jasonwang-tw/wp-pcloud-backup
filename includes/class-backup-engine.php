@@ -55,7 +55,11 @@ class PCloud_Backup_Engine {
 			$this->add_dir_to_zip( $zip, $local_root, $backup_path );
 		}
 
-		// 4. Database backup
+		// 4. Add root-level config and SEO files
+		$this->set_step( 'Adding root config and SEO files...' );
+		$this->add_root_files_to_zip( $zip );
+
+		// 5. Database backup
 		$include_db = isset( $settings['include_db'] ) ? (bool) $settings['include_db'] : true;
 		$sql_file   = $this->temp_dir . 'database.sql';
 
@@ -81,14 +85,14 @@ class PCloud_Backup_Engine {
 		$zip_size = filesize( $zip_path );
 		$this->set_step( sprintf( 'ZIP ready (%s). Authenticating with pCloud…', size_format( $zip_size ) ) );
 
-		// 5. Authenticate
+		// 7. Authenticate
 		$token = $this->api->ensure_auth();
 		if ( is_wp_error( $token ) ) {
 			$this->cleanup( $zip_path );
 			return $this->fail( $token->get_error_code(), $token->get_error_message() );
 		}
 
-		// 6. Ensure remote folder exists
+		// 8. Ensure remote folder exists
 		$this->set_step( 'Checking remote folder…' );
 		$remote_folder = isset( $settings['remote_folder'] ) ? $settings['remote_folder'] : '/WordPress-Backups';
 		$folderid      = $this->api->create_folder_by_path( $remote_folder );
@@ -97,7 +101,7 @@ class PCloud_Backup_Engine {
 			return $this->fail( $folderid->get_error_code(), $folderid->get_error_message() );
 		}
 
-		// 7. Upload
+		// 9. Upload
 		$this->set_step( sprintf( 'Uploading %s to pCloud…', $filename ) );
 		$meta = $this->api->upload_file( $zip_path, $folderid, $filename );
 		if ( is_wp_error( $meta ) ) {
@@ -105,16 +109,16 @@ class PCloud_Backup_Engine {
 			return $this->fail( $meta->get_error_code(), $meta->get_error_message() );
 		}
 
-		// 8. Delete temp file
+		// 10. Delete temp file
 		$this->set_step( 'Cleaning up temp files…' );
 		$this->cleanup( $zip_path );
 
-		// 9. Apply retention policy
+		// 11. Apply retention policy
 		$this->set_step( 'Applying retention policy…' );
 		$retention_days = isset( $settings['retention_days'] ) ? (int) $settings['retention_days'] : 30;
 		$this->apply_retention( $folderid, $retention_days );
 
-		// 10. Write log
+		// 12. Write log
 		$elapsed  = round( microtime( true ) - $start, 2 );
 		$log_entry = array(
 			'time'     => wp_date( 'Y-m-d H:i:s' ),
@@ -135,6 +139,55 @@ class PCloud_Backup_Engine {
 	// ------------------------------------------------------------------
 	// Private helpers
 	// ------------------------------------------------------------------
+
+
+	/**
+	 * Add root-level config and SEO files to the ZIP under the "root/" prefix.
+	 * Includes: wp-config.php, .htaccess, robots.txt, ads.txt, sitemap*.xml, security.txt
+	 */
+	private function add_root_files_to_zip( ZipArchive $zip ) {
+		$wp_root = trailingslashit( ABSPATH );
+
+		// Specific files to always include if they exist
+		$root_files = array(
+			'wp-config.php',
+			'.htaccess',
+			'robots.txt',
+			'ads.txt',
+			'security.txt',
+		);
+
+		foreach ( $root_files as $file ) {
+			$full_path = $wp_root . $file;
+			if ( file_exists( $full_path ) && is_file( $full_path ) && filesize( $full_path ) > 0 ) {
+				$zip->addFile( $full_path, 'root/' . $file );
+			}
+		}
+
+		// Glob-based: sitemap*.xml, sitemap*.xsl at root
+		$glob_patterns = array( 'sitemap*.xml', 'sitemap*.xsl' );
+		foreach ( $glob_patterns as $pattern ) {
+			foreach ( glob( $wp_root . $pattern ) as $file_path ) {
+				if ( is_file( $file_path ) && filesize( $file_path ) > 0 ) {
+					$zip->addFile( $file_path, 'root/' . basename( $file_path ) );
+				}
+			}
+		}
+
+		// .well-known/ directory (security.txt, apple-app-site-association, etc.)
+		$well_known = $wp_root . '.well-known';
+		if ( is_dir( $well_known ) ) {
+			$iterator = new RecursiveIteratorIterator(
+				new RecursiveDirectoryIterator( $well_known, RecursiveDirectoryIterator::SKIP_DOTS )
+			);
+			foreach ( $iterator as $file ) {
+				if ( $file->isFile() && $file->getSize() > 0 ) {
+					$relative = '.well-known/' . $iterator->getSubPathName();
+					$zip->addFile( $file->getRealPath(), 'root/' . $relative );
+				}
+			}
+		}
+	}
 
 	private function add_dir_to_zip( ZipArchive $zip, $dir, $base ) {
 		$iterator = new RecursiveIteratorIterator(
